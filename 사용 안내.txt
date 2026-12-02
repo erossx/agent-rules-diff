@@ -1,0 +1,41 @@
+agent-rules-diff 사용 안내
+
+어떤 때 쓰나요?
+같은 저장소와 같은 폴더에서 PR 전후 Codex와 Claude Code가 시작할 때
+읽는 지침 파일을 비교합니다. 새 CLAUDE.md 때문에 AGENTS.md가 빠지거나
+Codex의 바이트 한도 때문에 하위 폴더의 지침이 잘리는 경우를 찾습니다.
+팀 지침을 담은 Markdown을 수정하거나 두 코딩 도구를 함께 쓸 때 유용합니다.
+
+설치와 업데이트
+macOS 및 Linux에서 Git 2.29 이상과 Python 3.9 이상이 필요합니다.
+https://github.com/erossx/agent-rules-diff/releases 에서 agent-rules-diff와
+SHA256SUMS를 내려받아 같은 폴더에 둡니다. 터미널에서 폴더를 연 뒤
+macOS에서는 shasum -a 256 -c SHA256SUMS를, Linux에서는
+sha256sum -c SHA256SUMS를 실행합니다. 검증 후 아래 명령을 실행합니다.
+
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 agent-rules-diff "$HOME/.local/bin/agent-rules-diff"
+  export PATH="$HOME/.local/bin:$PATH"
+  agent-rules-diff --version
+
+셸을 다시 열어도 명령을 쓰려면 마지막 PATH 설정을 ~/.zshrc 또는
+~/.bashrc에도 추가합니다. 새 버전도 같은 방법으로 체크섬을 검증한 뒤
+같은 경로에 설치합니다. 소스 저장소에서는 ./agent-rules-diff로 실행합니다.
+
+기본 실행과 설정
+  agent-rules-diff --base origin/main --head HEAD --merge-base --cwd packages/api
+
+--cwd는 Git 루트 기준 폴더입니다. 생략하면 실행한 폴더를 사용합니다.
+--merge-base는 공통 조상부터 현재 PR 커밋까지 비교합니다.
+--engine codex 또는 --engine claude로 하나만 볼 수 있습니다.
+--claude-mode로 Claude Code의 Project instructions 설정을 지정합니다.
+--codex-bytes와 반복 가능한 --codex-fallback으로 Codex 설정을 맞춥니다.
+--all은 양쪽 파일 목록을, --diff는 바뀐 지침 본문을, --json은 JSON을 출력합니다.
+CI에서 기존 지침이 빠지거나 더 잘릴 때 실패시키려면 --fail-on-loss를 추가합니다.
+검사가 불완전하거나 실행 오류가 발생하면 종료 코드 2를 반환합니다.
+
+검사 범위
+지정한 Git 커밋에 들어 있는 프로젝트 지침의 세션 시작 시 선택을 예측합니다.
+사용자 홈의 지침, 조직 정책, 동적으로 읽는 하위 폴더 파일 및 .claude/rules는
+이 모델의 범위 밖입니다. 설정은 두 시점에 동일하게 적용합니다.
+해석할 수 없는 링크나 일부 import는 unresolved로 표시합니다.

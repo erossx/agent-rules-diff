@@ -147,19 +147,21 @@ def resolve(snapshot, cwd: str, *, mode: str = "claude-md-or-agents-md") -> list
     uncertain_files.extend(linked_claude_dirs)
     has_claude = bool(own_files)
     uncertain_fallback = not has_claude and bool(uncertain_files)
+    cwd_prefix = snapshot.path_key(cwd.rstrip("/") + "/")
     records = {}
     children = {}
     claude_texts = set()
 
     def add(path, reason, *, is_agents=False, skip=None, uncertain=None, depth=0):
         entry = snapshot.entry(path)
-        if entry is None or path in records:
+        key = snapshot.path_key(path)
+        if entry is None or key in records:
             return
         if skip:
-            records[path] = Rule(path, "skipped", skip)
+            records[key] = Rule(path, "skipped", skip)
             return
         if uncertain:
-            records[path] = Rule(path, "unresolved", uncertain)
+            records[key] = Rule(path, "unresolved", uncertain)
             return
         if entry.kind != "file":
             status = "unresolved" if entry.kind == "symlink" else "skipped"
@@ -168,36 +170,37 @@ def resolve(snapshot, cwd: str, *, mode: str = "claude-md-or-agents-md") -> list
                 if status == "unresolved"
                 else "Not a regular instruction file"
             )
-            records[path] = Rule(path, status, explanation)
+            records[key] = Rule(path, status, explanation)
             return
         if entry.size > _MAX_BYTES:
-            records[path] = Rule(path, "skipped", "Exceeds Claude's 4 MiB startup file limit")
+            records[key] = Rule(path, "skipped", "Exceeds Claude's 4 MiB startup file limit")
             return
         if entry.size == 0:
-            records[path] = Rule(path, "skipped", "Empty instruction file is not loaded")
+            records[key] = Rule(path, "skipped", "Empty instruction file is not loaded")
             return
         try:
             content = read_content(path)
             text = content.decode("utf-8")
         except (ValueError, UnicodeDecodeError) as exc:
-            records[path] = Rule(path, "unresolved", f"Instruction text cannot be modeled: {type(exc).__name__}")
+            records[key] = Rule(path, "unresolved", f"Instruction text cannot be modeled: {type(exc).__name__}")
             return
         if _empty_instruction(content):
-            records[path] = Rule(path, "skipped", "Blank or comment-only instruction file is not loaded")
+            records[key] = Rule(path, "skipped", "Blank or comment-only instruction file is not loaded")
             return
         imports, warnings = _imports(text)
         trimmed = text.strip()
         if is_agents and not warnings and not imports and trimmed and trimmed in claude_texts:
-            records[path] = Rule(path, "skipped", "Same trimmed content as an already loaded project Claude file")
+            records[key] = Rule(path, "skipped", "Same trimmed content as an already loaded project Claude file")
             return
         if not is_agents and not warnings and trimmed:
             claude_texts.add(trimmed)
-        records[path] = Rule(path, "unresolved" if warnings else "loaded",
+        records[key] = Rule(path, "unresolved" if warnings else "loaded",
                              reason + ("; " + "; ".join(warnings) if warnings else ""), content)
         for imported in imports:
             target = posixpath.normpath(posixpath.join(posixpath.dirname(path), imported))
             outside_repo = target.startswith("../") or target == ".." or target.startswith("/")
-            outside_cwd = cwd not in ("", ".") and not target.startswith(cwd.rstrip("/") + "/")
+            target_key = snapshot.path_key(target)
+            outside_cwd = cwd not in ("", ".") and not target_key.startswith(cwd_prefix)
             if outside_repo or outside_cwd:
                 warnings.append(f"import @{imported} requires external-path approval; not followed")
                 continue
@@ -205,18 +208,18 @@ def resolve(snapshot, cwd: str, *, mode: str = "claude-md-or-agents-md") -> list
                 # The runtime stops recursion after four hops; this is a known
                 # omission, not an unknown outcome.
                 continue
-            if target in records:
+            if target_key in records:
                 continue
-            children.setdefault(path, []).append(target)
+            children.setdefault(key, []).append(target_key)
             if snapshot.entry(target) is None:
-                records[target] = Rule(target, "unresolved", f"Imported by {path}; missing from Git snapshot")
+                records[target_key] = Rule(target, "unresolved", f"Imported by {path}; missing from Git snapshot")
                 warnings.append(f"import @{imported} is missing from Git snapshot")
                 continue
             add(target, f"Imported by {path}", is_agents=is_agents, depth=depth + 1)
-            if records[target].status == "unresolved":
+            if records[target_key].status == "unresolved":
                 warnings.append(f"import @{imported} is unresolved")
         if warnings:
-            records[path] = Rule(path, "unresolved", reason + "; " + "; ".join(warnings), content)
+            records[key] = Rule(path, "unresolved", reason + "; " + "; ".join(warnings), content)
 
     # The engine loads all Claude files before the AGENTS plugin applies its
     # text deduplication, including Claude files below an ancestor AGENTS file.
@@ -251,16 +254,15 @@ def resolve(snapshot, cwd: str, *, mode: str = "claude-md-or-agents-md") -> list
     # Report selected sources in actual per-directory context order, with
     # ignored entries afterward so they do not interrupt the loading chain.
     ordered = []
-    def emit(path):
-        if path not in records:
+    def emit(key):
+        if key not in records:
             return
-        ordered.append(records.pop(path))
-        for child in children.get(path, []):
+        ordered.append(records.pop(key))
+        for child in children.get(key, []):
             emit(child)
 
     for directory in directories:
         for name in CLAUDE_NAMES + AGENTS_NAMES:
-            path = _path(directory, name)
-            emit(path)
+            emit(snapshot.path_key(_path(directory, name)))
     ordered.extend(records.values())
     return ordered

@@ -185,6 +185,59 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(files["AGENTS.md"]["status"], "loaded")
                     self.assertNotIn("packages/api service/CLAUDE.md", files)
 
+    def test_claude_import_case_change_does_not_report_loss(self):
+        instruction = self.cwd / "CLAUDE.md"
+        (self.cwd / "extra.md").write_text("Keep this imported rule.\n", encoding="utf-8")
+        instruction.write_text("@extra.md\n", encoding="utf-8")
+        base = self.commit("Import the instruction")
+        instruction.write_text("@ExTrA.md\n", encoding="utf-8")
+        head = self.commit("Change only the import spelling")
+
+        result = self.run_cli("--json", "--diff", "--engine", "claude", "--fail-on-loss",
+                              "--path-case", "insensitive", base=base, head=head)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        changes = json.loads(result.stdout)["engines"]["claude"]["changes"]
+        self.assertEqual([row["kind"] for row in changes], ["edited", "path-changed"])
+        change = changes[1]
+        self.assertEqual(change["before"]["path"], "packages/api service/extra.md")
+        self.assertEqual(change["after"]["path"], "packages/api service/ExTrA.md")
+        self.assertEqual(change["after"]["source_path"], "packages/api service/extra.md")
+        self.assertEqual(change["before"]["sha256"], change["after"]["sha256"])
+        self.assertNotIn("diff", change)
+
+        (self.cwd / "extra.md").write_text("Run the updated imported rule.\n", encoding="utf-8")
+        edited = self.commit("Edit the imported rule as well")
+        result = self.run_cli("--json", "--diff", "--engine", "claude", "--fail-on-loss",
+                              "--path-case", "insensitive", base=base, head=edited)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        change = json.loads(result.stdout)["engines"]["claude"]["changes"][1]
+        self.assertEqual(change["kind"], "edited")
+        self.assertIn("-Keep this imported rule.", change["diff"])
+        self.assertIn("+Run the updated imported rule.", change["diff"])
+
+        result = self.run_cli("--json", "--engine", "claude", "--fail-on-loss",
+                              "--path-case", "sensitive", base=base, head=head)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        head_files = json.loads(result.stdout)["engines"]["claude"]["after"]["files"]
+        self.assertTrue(any(row["path"].endswith("/ExTrA.md") and row["status"] == "unresolved"
+                            for row in head_files))
+
+    def test_claude_import_respects_case_mode_for_scope_and_repeated_references(self):
+        nested = self.root / "nested"
+        nested.mkdir()
+        (self.root / "CLAUDE.md").write_text("@NeStEd/extra.md\n@nested/ExTrA.md\n", encoding="utf-8")
+        (nested / "extra.md").write_text("Keep this imported rule.\n", encoding="utf-8")
+        commit = self.commit("Import one file under two ASCII spellings")
+
+        result = self.run_cli("--json", "--engine", "claude", "--path-case", "insensitive",
+                              cwd=nested, base=commit, head=commit)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        files = json.loads(result.stdout)["engines"]["claude"]["after"]["files"]
+        self.assertEqual([row["path"] for row in files if row["status"] == "loaded"],
+                         ["CLAUDE.md", "NeStEd/extra.md"])
+        self.assertEqual(next(row for row in files if row["path"] == "NeStEd/extra.md")["source_path"],
+                         "nested/extra.md")
+
     def test_ambiguous_case_insensitive_path_is_incomplete(self):
         # Build the collision in the index: the working filesystem need not
         # support two files whose names differ only by case.

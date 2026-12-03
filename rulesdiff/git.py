@@ -98,17 +98,20 @@ class Snapshot:
             self.trees[tree] = entries
         return self.trees[tree]
 
+    def path_key(self, path):
+        return path.translate(ASCII_LOWER) if self.ignore_case else path
+
     def _committed_name(self, tree, name):
         if not self.ignore_case:
             return name
         if tree not in self.case_indexes:
             index = {}
             for committed_name in self._directory(tree):
-                folded = committed_name.translate(ASCII_LOWER)
+                folded = self.path_key(committed_name)
                 index[folded] = None if folded in index else committed_name
             self.case_indexes[tree] = index
         index = self.case_indexes[tree]
-        folded = name.translate(ASCII_LOWER)
+        folded = self.path_key(name)
         if folded in index and index[folded] is None:
             raise GitError(f"Ambiguous case-insensitive Git path component {name!r}. "
                            "Use --path-case sensitive to inspect the exact names.")

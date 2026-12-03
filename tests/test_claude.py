@@ -10,6 +10,8 @@ class Snapshot:
         self.special = special or {}
         self.reads = []
 
+    path_key = staticmethod(str)
+
     def entry(self, path):
         if path in self.special:
             return SimpleNamespace(kind=self.special[path], size=0)

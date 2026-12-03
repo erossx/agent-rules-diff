@@ -94,32 +94,34 @@ def change_kind(before, after):
             return "edited"
         if before["order"] != after["order"]:
             return "reordered"
-        if before.get("source_path", before["path"]) != after.get("source_path", after["path"]):
+        if (before["path"], before.get("source_path")) != (after["path"], after.get("source_path")):
             return "path-changed"
     if before != after:
         return "selection"
     return None
 
 
-def compare(before, after, with_diff):
+def compare(before, after, with_diff, *, path_key):
     base = describe(before)
     head = describe(after)
     rows = []
     if before is not None and after is not None:
-        base_files = {row["path"]: row for row in base["files"]}
-        head_files = {row["path"]: row for row in head["files"]}
+        base_files = {path_key(row["path"]): row for row in base["files"]}
+        head_files = {path_key(row["path"]): row for row in head["files"]}
         base_content = {rule.path: rule.content for rule in before if rule.status in ACTIVE}
         head_content = {rule.path: rule.content for rule in after if rule.status in ACTIVE}
-        for path in dict.fromkeys([*base_files, *head_files]):
-            old = base_files.get(path)
-            new = head_files.get(path)
+        for key in dict.fromkeys([*base_files, *head_files]):
+            old = base_files.get(key)
+            new = head_files.get(key)
             kind = change_kind(old, new)
             if kind is None:
                 continue
-            change = {"path": path, "kind": kind, "before": old, "after": new}
+            change = {"path": (new or old)["path"], "kind": kind, "before": old, "after": new}
             if with_diff and kind in {"lost", "added", "truncated", "restored", "edited"}:
-                old_lines = base_content.get(path, b"").decode("utf-8", errors="replace").split("\n")
-                new_lines = head_content.get(path, b"").decode("utf-8", errors="replace").split("\n")
+                old_bytes = base_content.get(old["path"], b"") if old else b""
+                new_bytes = head_content.get(new["path"], b"") if new else b""
+                old_lines = old_bytes.decode("utf-8", errors="replace").split("\n")
+                new_lines = new_bytes.decode("utf-8", errors="replace").split("\n")
                 change["diff"] = list(unified_diff(old_lines, new_lines, lineterm="", n=2))
             rows.append(change)
     incomplete = before is None or after is None or any(
@@ -193,8 +195,14 @@ def main(argv=None):
         before = Snapshot(repo, start, ignore_case=ignore_case)
         after = Snapshot(repo, head, ignore_case=ignore_case)
         engines = ENGINES if args.engine == "both" else (args.engine,)
-        results = {engine: compare(resolve(before, cwd, engine, args), resolve(after, cwd, engine, args),
-                                   args.diff) for engine in engines}
+        results = {}
+        for engine in engines:
+            left = resolve(before, cwd, engine, args)
+            right = resolve(after, cwd, engine, args)
+            # Codex reports fixed candidate names. Claude imports retain the
+            # lookup spelling, so match them by the same key as its resolver.
+            path_key = before.path_key if engine == "claude" else str
+            results[engine] = compare(left, right, args.diff, path_key=path_key)
     except FileNotFoundError:
         print("agent-rules-diff: Git is unavailable or the repository directory does not exist.", file=sys.stderr)
         return 2

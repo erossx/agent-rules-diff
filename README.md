@@ -24,7 +24,7 @@ The abbreviated example shows file selection. The CLI also prints the reason for
 On macOS or Linux, use Git 2.29 or newer and Python 3.9 or newer. Download the executable and checksum into an empty directory.
 
 ```sh
-release=https://github.com/erossx/agent-rules-diff/releases/download/v0.1.1
+release=https://github.com/erossx/agent-rules-diff/releases/download/v0.1.2
 curl -fLO "$release/agent-rules-diff"
 curl -fLO "$release/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS  # On Linux, use sha256sum -c SHA256SUMS
@@ -40,7 +40,7 @@ To update, download the desired release, verify its checksum, and replace the ex
 
 - `--base` and `--head` accept local Git commit IDs, branches or tags. `--merge-base` compares the head against its common ancestor with the base branch, which is useful when that branch has advanced. Fetch enough history before running the command.
 - `--cwd` is relative to the repository root. It defaults to the folder from which you launch the command, or to the location selected by `--repo DIR`.
-- `--path-case auto` follows the worktree's Git `core.ignoreCase` setting. Use `--path-case sensitive` for exact path matching on a case-sensitive runner, or `--path-case insensitive` for ASCII case-insensitive matching. If both revisions load the same file under different stored casing, the report shows its Git path and reports `path-changed`. Ambiguous case-insensitive matches return exit 2.
+- `--path-case auto` follows the worktree's Git `core.ignoreCase` setting. Use `--path-case sensitive` for exact path matching on a case-sensitive runner, or `--path-case insensitive` for ASCII case-insensitive matching. If both revisions load the same instructions with different casing in the Git path or a Claude Code import, the report shows `path-changed`. It also shows the stored Git path when it differs from the lookup spelling. Ambiguous case-insensitive matches return exit 2.
 - `--engine codex` or `--engine claude` limits the report to one tool. Codex defaults to a 32,768-byte project budget. Use `--codex-bytes N` to match your configuration and repeat `--codex-fallback FILENAME` to supply additional names in order.
 - `--claude-mode` accepts `claude-md-or-agents-md` (default), `claude-md-and-agents-md`, `claude-md`, or `managed-only`. Use the same settings as the target session.
 - `--all` shows file selections on both sides. `--json` always includes both file lists, their order and hashes. Adding `--diff` explicitly includes instruction text in either output format.

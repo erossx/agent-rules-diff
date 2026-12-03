@@ -27,6 +27,10 @@ sha256sum -c SHA256SUMS를 실행합니다. 검증 후 아래 명령을 실행�
 
 --cwd는 Git 루트 기준 폴더입니다. 생략하면 실행한 폴더를 사용합니다.
 --merge-base는 공통 조상부터 현재 PR 커밋까지 비교합니다.
+--path-case auto는 Git core.ignoreCase 설정을 따릅니다. Linux CI처럼
+대소문자를 구분하려면 --path-case sensitive를 지정합니다. ASCII 대소문자를
+무시하려면 --path-case insensitive를 사용합니다. 이름의 대소문자만 바뀌고
+지침이 계속 읽히면 path-changed와 Git에 기록된 경로를 표시합니다.
 --engine codex 또는 --engine claude로 하나만 볼 수 있습니다.
 --claude-mode로 Claude Code의 Project instructions 설정을 지정합니다.
 --codex-bytes와 반복 가능한 --codex-fallback으로 Codex 설정을 맞춥니다.

@@ -24,7 +24,7 @@ The abbreviated example shows file selection. The CLI also prints the reason for
 On macOS or Linux, use Git 2.29 or newer and Python 3.9 or newer. Download the executable and checksum into an empty directory.
 
 ```sh
-release=https://github.com/erossx/agent-rules-diff/releases/download/v0.1.0
+release=https://github.com/erossx/agent-rules-diff/releases/download/v0.1.1
 curl -fLO "$release/agent-rules-diff"
 curl -fLO "$release/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS  # On Linux, use sha256sum -c SHA256SUMS
@@ -40,6 +40,7 @@ To update, download the desired release, verify its checksum, and replace the ex
 
 - `--base` and `--head` accept local Git commit IDs, branches or tags. `--merge-base` compares the head against its common ancestor with the base branch, which is useful when that branch has advanced. Fetch enough history before running the command.
 - `--cwd` is relative to the repository root. It defaults to the folder from which you launch the command, or to the location selected by `--repo DIR`.
+- `--path-case auto` follows the worktree's Git `core.ignoreCase` setting. Use `--path-case sensitive` for exact path matching on a case-sensitive runner, or `--path-case insensitive` for ASCII case-insensitive matching. If both revisions load the same file under different stored casing, the report shows its Git path and reports `path-changed`. Ambiguous case-insensitive matches return exit 2.
 - `--engine codex` or `--engine claude` limits the report to one tool. Codex defaults to a 32,768-byte project budget. Use `--codex-bytes N` to match your configuration and repeat `--codex-fallback FILENAME` to supply additional names in order.
 - `--claude-mode` accepts `claude-md-or-agents-md` (default), `claude-md-and-agents-md`, `claude-md`, or `managed-only`. Use the same settings as the target session.
 - `--all` shows file selections on both sides. `--json` always includes both file lists, their order and hashes. Adding `--diff` explicitly includes instruction text in either output format.
@@ -55,7 +56,7 @@ The command returns 0 for a complete comparison. With `--fail-on-loss`, it retur
 
 The tool reads committed Git objects. It does not check out, fetch, or run repository code. No agent installation, login, network request, or API key is needed for ordinary comparisons.
 
-- The comparison predicts **project instruction selection at session startup** for a trusted local Git project. Model adherence is outside this scope.
+- The comparison predicts **project instruction selection at session startup** for a trusted local Git project. Model adherence is outside this scope. The case-insensitive mode folds ASCII letters. Unicode normalization and native filesystem-specific case folding are outside the model.
 - Codex covers root-to-folder precedence, fallback names and the shared byte budget. Claude Code covers project ancestor instruction files, the explicit instruction mode and simple supported Markdown imports.
 - Home-directory and managed instructions, deployment policy, custom project roots, dynamic subdirectory loads and `.claude/rules/` are outside the model. Agent settings are supplied as CLI flags and held constant across both commits. Symlinks, imports that require local approval and unsupported Markdown constructs are marked unresolved when relevant. Review differences in agent versions and runtime settings separately. [Codex guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md) · [Claude Code guide](https://code.claude.com/docs/en/memory)
 

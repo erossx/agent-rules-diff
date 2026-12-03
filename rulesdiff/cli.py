@@ -1,5 +1,6 @@
 """Show how a Git change affects repository instructions at the same folder."""
 import argparse
+from dataclasses import replace
 from difflib import unified_diff
 from hashlib import sha256
 import json
@@ -49,8 +50,12 @@ def resolve(snapshot, cwd, engine, args):
     if entry is None or entry.kind != "tree":
         return None
     if engine == "codex":
-        return codex.resolve(snapshot, cwd, budget=args.codex_bytes, fallback_names=args.codex_fallback)
-    return claude.resolve(snapshot, cwd, mode=args.claude_mode)
+        rules = codex.resolve(snapshot, cwd, budget=args.codex_bytes, fallback_names=args.codex_fallback)
+    else:
+        rules = claude.resolve(snapshot, cwd, mode=args.claude_mode)
+    if not snapshot.ignore_case:
+        return rules
+    return [replace(rule, source_path=snapshot.source_path(rule.path)) for rule in rules]
 
 
 def describe(rules):
@@ -66,6 +71,8 @@ def describe(rules):
         file_rows.append({"path": rule.path, "status": rule.status, "reason": rule.reason, "order": index,
                           "bytes": len(rule.content), "sha256": sha256(rule.content).hexdigest()
                           if rule.status in ACTIVE else None})
+        if rule.source_path is not None and rule.source_path != rule.path:
+            file_rows[-1]["source_path"] = rule.source_path
     return {"directory": "present", "files": file_rows}
 
 
@@ -87,6 +94,8 @@ def change_kind(before, after):
             return "edited"
         if before["order"] != after["order"]:
             return "reordered"
+        if before.get("source_path", before["path"]) != after.get("source_path", after["path"]):
+            return "path-changed"
     if before != after:
         return "selection"
     return None
@@ -122,7 +131,8 @@ def explanation(row):
     if row is None:
         return "absent"
     order = "" if row["order"] is None else f" #{row['order']}"
-    return f"{row['status']}{order} ({row['reason']})"
+    source = f" [Git path {row['source_path']}]" if "source_path" in row else ""
+    return f"{row['status']}{order} ({row['reason']}){source}"
 
 
 def render(report, show_all):
@@ -159,6 +169,8 @@ def main(argv=None):
     parser.add_argument("--repo", default=".", metavar="DIR", help="path to a Git worktree (default current directory)")
     parser.add_argument("--cwd", type=repo_path, metavar="DIR", help="folder relative to the Git root, defaults to the invocation folder")
     parser.add_argument("--engine", choices=("both", *ENGINES), default="both", help="resolve both engines or just one")
+    parser.add_argument("--path-case", choices=("auto", "sensitive", "insensitive"), default="auto",
+                        help="use Git core.ignoreCase, exact paths, or ASCII case-insensitive paths")
     parser.add_argument("--codex-bytes", type=byte_budget, default=32768, metavar="N",
                         help="Codex project instruction budget (default 32768)")
     parser.add_argument("--codex-fallback", type=filename, action="append", default=[], metavar="FILENAME",
@@ -177,8 +189,9 @@ def main(argv=None):
         base = repo.commit(args.base)
         head = repo.commit(args.head)
         start = repo.merge_base(base, head) if args.merge_base else base
-        before = Snapshot(repo, start)
-        after = Snapshot(repo, head)
+        ignore_case = repo.ignores_path_case() if args.path_case == "auto" else args.path_case == "insensitive"
+        before = Snapshot(repo, start, ignore_case=ignore_case)
+        after = Snapshot(repo, head, ignore_case=ignore_case)
         engines = ENGINES if args.engine == "both" else (args.engine,)
         results = {engine: compare(resolve(before, cwd, engine, args), resolve(after, cwd, engine, args),
                                    args.diff) for engine in engines}
@@ -194,7 +207,8 @@ def main(argv=None):
                for change in result["changes"])
     exit_code = 2 if incomplete else int(args.fail_on_loss and lost)
     report = {"schema_version": 1, "cwd": cwd, "base_input_commit": base, "base_commit": start, "head_commit": head,
-              "merge_base": args.merge_base, "codex_bytes": args.codex_bytes,
+              "merge_base": args.merge_base, "path_case": "insensitive" if ignore_case else "sensitive",
+              "codex_bytes": args.codex_bytes,
               "codex_fallback": args.codex_fallback, "claude_mode": args.claude_mode,
               "engines": results, "exit_code": exit_code}
     print(json.dumps(report, ensure_ascii=True, indent=2) if args.json else render(report, args.all))

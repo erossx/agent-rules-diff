@@ -116,6 +116,88 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["base_commit"], self.base)
         self.assertEqual(report["head_commit"], self.head)
 
+    def case_renamed_head(self):
+        # Stage both moves explicitly so Git records the new spelling even on
+        # case-insensitive filesystems with core.ignoreCase enabled.
+        self.git("mv", "AGENTS.md", "temporary-instructions.md")
+        self.git("mv", "temporary-instructions.md", "agents.md")
+        return self.commit("Rename instructions by case only")
+
+    def assert_case_rename_result(self, result, retained):
+        self.assertEqual(result.returncode, 0 if retained else 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["exit_code"], result.returncode)
+        codex = report["engines"]["codex"]
+        self.assertEqual(codex["before"]["files"][0]["path"], "AGENTS.md")
+        self.assertEqual(len(codex["changes"]), 1)
+        change = codex["changes"][0]
+        self.assertEqual(change["kind"], "path-changed" if retained else "lost")
+        if retained:
+            self.assertEqual(change["before"]["path"], "AGENTS.md")
+            self.assertEqual(change["after"]["source_path"], "agents.md")
+            self.assertEqual(codex["after"]["files"][0]["status"], "loaded")
+            self.assertEqual(codex["after"]["files"][0]["source_path"], "agents.md")
+
+    def test_explicit_path_case_overrides_repository_setting(self):
+        head = self.case_renamed_head()
+        for mode, configured, retained in (("insensitive", "false", True),
+                                           ("sensitive", "true", False)):
+            with self.subTest(mode=mode, configured=configured):
+                self.git("config", "core.ignoreCase", configured)
+                result = self.run_cli("--json", "--engine", "codex", "--fail-on-loss",
+                                      "--path-case", mode, head=head)
+                self.assert_case_rename_result(result, retained)
+
+    def test_auto_path_case_follows_repository_setting(self):
+        head = self.case_renamed_head()
+        for configured, retained in (("true", True), ("false", False)):
+            self.git("config", "core.ignoreCase", configured)
+            for options in ((), ("--path-case", "auto")):
+                with self.subTest(configured=configured, options=options):
+                    result = self.run_cli("--json", "--engine", "codex", "--fail-on-loss",
+                                          *options, head=head)
+                    self.assert_case_rename_result(result, retained)
+
+    def test_insensitive_path_case_resolves_mixed_case_cwd(self):
+        result = self.run_cli("--json", "--engine", "codex", "--fail-on-loss",
+                              "--path-case", "insensitive", "--cwd", "PACKAGES/API SERVICE")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        codex = json.loads(result.stdout)["engines"]["codex"]
+        self.assertEqual(codex["changes"], [])
+        self.assertEqual(codex["after"]["files"][0]["status"], "loaded")
+        self.assertEqual(codex["after"]["files"][0]["path"], "AGENTS.md")
+
+    def test_lowercase_claude_displaces_agents_in_insensitive_mode(self):
+        self.git("mv", "packages/api service/CLAUDE.md", "packages/api service/temporary.md")
+        self.git("mv", "packages/api service/temporary.md", "packages/api service/claude.md")
+        head = self.commit("Track a lowercase Claude instruction")
+        for case in ("insensitive", "sensitive"):
+            with self.subTest(case=case):
+                result = self.run_cli("--json", "--engine", "claude", "--path-case", case, head=head)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)["engines"]["claude"]
+                files = {row["path"]: row for row in report["after"]["files"]}
+                if case == "insensitive":
+                    self.assertEqual(files["AGENTS.md"]["status"], "skipped")
+                    self.assertEqual(files["packages/api service/CLAUDE.md"]["source_path"],
+                                     "packages/api service/claude.md")
+                else:
+                    self.assertEqual(files["AGENTS.md"]["status"], "loaded")
+                    self.assertNotIn("packages/api service/CLAUDE.md", files)
+
+    def test_ambiguous_case_insensitive_path_is_incomplete(self):
+        # Build the collision in the index: the working filesystem need not
+        # support two files whose names differ only by case.
+        blob = self.git("rev-parse", "HEAD:AGENTS.md")
+        self.git("update-index", "--add", "--cacheinfo", "100644", blob, "agents.md")
+        self.git("commit", "-qm", "Ambiguous instruction names")
+        head = self.git("rev-parse", "HEAD")
+        result = self.run_cli("--json", "--engine", "codex", "--fail-on-loss",
+                              "--path-case", "insensitive", head=head)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Ambiguous case-insensitive Git path component",
+                      result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

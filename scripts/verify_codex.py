@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
-from probe_fixture import initialize, predict
+from probe_fixture import git, initialize, predict
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
@@ -90,6 +90,13 @@ stream_max_retries = 0
             probe('nested_override', child, [all_markers[1], all_markers[3]])
             (repo / 'AGENTS.md').write_text('x' * 128 + '\nARD_AFTER_7f832\n')
             probe('shared_byte_budget', child, [], ('-c', 'project_doc_max_bytes=64'))
+            if (repo / 'agents.md').exists():
+                # Git needs an intermediate name to record a case-only rename
+                # reliably on case-insensitive filesystems such as default APFS.
+                git(repo, environment, 'mv', 'AGENTS.md', 'case-rename.tmp')
+                git(repo, environment, 'mv', 'case-rename.tmp', 'agents.md')
+                (repo / 'agents.md').write_text('ARD_BEFORE_7f832\n')
+                probe('case_insensitive_name', repo, [all_markers[0]])
             print(json.dumps({'codex_version': version, 'method': 'local HTTP capture; deliberate HTTP 400; no model inference', 'cases': results}, indent=2))
     finally:
         server.shutdown()

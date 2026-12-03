@@ -34,9 +34,10 @@ def predict(repo, cwd, environment, engine, name, markers, budget=None):
     selected = sorted((row for row in rows if row['status'] in ('loaded', 'partial')), key=lambda row: row['order'])
     sources = []
     for row in selected:
-        content = (repo / row['path']).read_bytes()[:row['bytes']]
+        content = (repo / row.get('source_path', row['path'])).read_bytes()[:row['bytes']]
         assert sha256(content).hexdigest() == row['sha256'], row['path']
         sources.append(content.decode('utf-8', errors='replace'))
     context = '\n'.join(sources)
     predicted = sorted((marker for marker in markers if marker in context), key=context.index)
-    return predicted, [{key: row[key] for key in ('path', 'status', 'bytes')} for row in selected]
+    return predicted, [{key: row[key] for key in ('path', 'source_path', 'status', 'bytes') if key in row}
+                       for row in selected]

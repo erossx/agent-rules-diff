@@ -3,10 +3,12 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
+import string
 import subprocess
 
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
+ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 OBJECT_ID = re.compile(rb"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
 ENTRY_KINDS = {
     b"040000": "tree",
@@ -49,6 +51,16 @@ class Repository:
             }.get(args[0], "read the repository") + ".")
         return result.stdout
 
+    def ignores_path_case(self):
+        result = subprocess.run(self.command("config", "--type=bool", "--get", "core.ignoreCase"),
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, env=self.env, check=False)
+        if result.returncode == 1:
+            return False
+        if result.returncode:
+            raise GitError("Git could not read core.ignoreCase. Set --path-case explicitly.")
+        return result.stdout.strip() == b"true"
+
     def commit(self, ref):
         return self.object_id(self.run("rev-parse", "--verify", "--end-of-options", ref + "^{commit}"))
 
@@ -67,10 +79,12 @@ class Repository:
 
 
 class Snapshot:
-    def __init__(self, repo, commit):
+    def __init__(self, repo, commit, *, ignore_case=False):
         self.repo = repo
+        self.ignore_case = ignore_case
         self.tree = repo.object_id(repo.run("rev-parse", "--verify", commit + "^{tree}"))
         self.trees = {}
+        self.case_indexes = {}
         self.sizes = {}
 
     def _directory(self, tree):
@@ -84,24 +98,47 @@ class Snapshot:
             self.trees[tree] = entries
         return self.trees[tree]
 
+    def _committed_name(self, tree, name):
+        if not self.ignore_case:
+            return name
+        if tree not in self.case_indexes:
+            index = {}
+            for committed_name in self._directory(tree):
+                folded = committed_name.translate(ASCII_LOWER)
+                index[folded] = None if folded in index else committed_name
+            self.case_indexes[tree] = index
+        index = self.case_indexes[tree]
+        folded = name.translate(ASCII_LOWER)
+        if folded in index and index[folded] is None:
+            raise GitError(f"Ambiguous case-insensitive Git path component {name!r}. "
+                           "Use --path-case sensitive to inspect the exact names.")
+        return index.get(folded, name)
+
     def _object(self, path):
         if path == ".":
-            return "tree", self.tree
+            return "tree", self.tree, "."
         kind, oid = "tree", self.tree
+        parts = []
         for name in path.split("/"):
             if kind != "tree" or not name or name in (".", ".."):
                 return None
-            child = self._directory(oid).get(name)
+            committed_name = self._committed_name(oid, name)
+            child = self._directory(oid).get(committed_name)
             if child is None:
                 return None
+            parts.append(committed_name)
             kind, oid = child
-        return kind, oid
+        return kind, oid, "/".join(parts)
+
+    def source_path(self, path):
+        obj = self._object(path)
+        return obj[2] if obj is not None else None
 
     def entry(self, path):
         obj = self._object(path)
         if obj is None:
             return None
-        kind, oid = obj
+        kind, oid, _ = obj
         if kind not in ("file", "symlink"):
             return Entry(kind, 0)
         if oid not in self.sizes:

@@ -1,5 +1,6 @@
 """The inputs and results shared by the two instruction resolvers."""
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -8,6 +9,7 @@ class Rule:
     status: str
     reason: str
     content: bytes = b""
+    source_path: Optional[str] = None
 
 
 def ancestor_dirs(cwd: str):
